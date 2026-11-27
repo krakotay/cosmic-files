@@ -86,6 +86,21 @@ pub(crate) static SORT_OPTION_FALLBACK: LazyLock<FxHashMap<String, (HeadingOptio
         }))
     });
 
+const LIST_MODIFIED_WIDTH: f32 = 184.0;
+const LIST_SIZE_WIDTH: f32 = 96.0;
+const LIST_TYPE_WIDTH: f32 = 176.0;
+
+fn list_is_condensed(width: f32, outer_spacing: u16, cell_spacing: u16) -> bool {
+    let min_name_width = 180.0;
+    width
+        < min_name_width
+            + LIST_MODIFIED_WIDTH
+            + LIST_SIZE_WIDTH
+            + LIST_TYPE_WIDTH
+            + 2.0 * f32::from(outer_spacing)
+            + 6.0 * f32::from(cell_spacing)
+}
+
 fn button_appearance(
     theme: &theme::Theme,
     selected: bool,
@@ -464,6 +479,7 @@ pub enum HeadingOptions {
     Modified,
     Size,
     TrashedOn,
+    FileType,
 }
 
 impl fmt::Display for HeadingOptions {
@@ -473,6 +489,7 @@ impl fmt::Display for HeadingOptions {
             Self::Modified => write!(f, "{}", fl!("modified")),
             Self::Size => write!(f, "{}", fl!("size")),
             Self::TrashedOn => write!(f, "{}", fl!("trashed-on")),
+            Self::FileType => write!(f, "{}", fl!("filetype")),
         }
     }
 }
@@ -484,6 +501,7 @@ impl HeadingOptions {
             Self::Modified.to_string(),
             Self::Size.to_string(),
             Self::TrashedOn.to_string(),
+            Self::FileType.to_string(),
         ]
     }
 }
@@ -2760,6 +2778,24 @@ impl Tab {
                     }
                 });
             }
+            HeadingOptions::FileType => {
+                // Resolve each label once, before running the locale-aware comparisons.
+                let mut labeled_items: Vec<_> = items
+                    .into_iter()
+                    .map(|(index, item)| ((index, item), item.type_description()))
+                    .collect();
+                labeled_items.sort_by(|((_, a), a_type), ((_, b), b_type)| {
+                    if folders_first {
+                        let folder_order = b.metadata.is_dir().cmp(&a.metadata.is_dir());
+                        if folder_order != Ordering::Equal {
+                            return folder_order;
+                        }
+                    }
+                    check_reverse(LANGUAGE_SORTER.compare(a_type, b_type), sort_direction)
+                        .then_with(|| LANGUAGE_SORTER.compare(&a.display_name, &b.display_name))
+                });
+                items = labeled_items.into_iter().map(|(item, _)| item).collect();
+            }
         }
         Some(items)
     }
@@ -3050,11 +3086,7 @@ impl Tab {
         row = row.push(widget::space::horizontal().width(Length::Fixed(space_s.into())));
         w += f32::from(space_s);
 
-        //TODO: allow resizing?
-        let name_width = 300.0;
-        let modified_width = 200.0;
-        let size_width = 100.0;
-        let condensed = size.width < (name_width + modified_width + size_width);
+        let condensed = list_is_condensed(size.width, space_s, space_xxs);
 
         let (sort_name, sort_direction, _) = self.sort_options();
         let heading_item = |name, width, msg| {
@@ -3073,6 +3105,9 @@ impl Tab {
                 _ => {}
             }
             //TODO: make it possible to resize with the mouse
+            if matches!(self.location, Location::Search(..)) {
+                return row.into();
+            }
             mouse_area::MouseArea::new(row)
                 .on_press(move |_point_opt| Message::ToggleSort(msg))
                 .into()
@@ -3083,19 +3118,29 @@ impl Tab {
             if self.location.is_trash() {
                 heading_item(
                     fl!("trashed-on"),
-                    Length::Fixed(modified_width),
+                    Length::Fixed(LIST_MODIFIED_WIDTH),
                     HeadingOptions::TrashedOn,
                 )
             } else {
                 heading_item(
                     fl!("modified"),
-                    Length::Fixed(modified_width),
+                    Length::Fixed(LIST_MODIFIED_WIDTH),
                     HeadingOptions::Modified,
                 )
             },
-            heading_item(fl!("size"), Length::Fixed(size_width), HeadingOptions::Size),
+            heading_item(
+                fl!("size"),
+                Length::Fixed(LIST_SIZE_WIDTH),
+                HeadingOptions::Size,
+            ),
+            heading_item(
+                fl!("filetype"),
+                Length::Fixed(LIST_TYPE_WIDTH),
+                HeadingOptions::FileType,
+            ),
         ])
         .align_y(Alignment::Center)
+        .spacing(space_xxs)
         .height(Length::Fixed((space_m + 4).into()))
         .padding([0, space_xxs]);
 
@@ -3726,11 +3771,7 @@ impl Tab {
         } = self.config;
 
         let size = self.size_opt.get().unwrap_or_else(|| Size::new(0.0, 0.0));
-        //TODO: allow resizing?
-        let name_width = 300.0;
-        let modified_width = 200.0;
-        let size_width = 100.0;
-        let condensed = size.width < (name_width + modified_width + size_width);
+        let condensed = list_is_condensed(size.width, space_s, space_xxs);
         let is_search = matches!(self.location, Location::Search(..));
         let icon_size = if condensed || is_search {
             icon_sizes.list_condensed()
@@ -3834,7 +3875,9 @@ impl Tab {
                                     format!("{entries} items")
                                 }
                             }
-                            TrashItemSize::Bytes(bytes) => format_size_with_units(*bytes, use_binary_units),
+                            TrashItemSize::Bytes(bytes) => {
+                                format_size_with_units(*bytes, use_binary_units)
+                            }
                         },
                         ItemMetadata::SimpleDir { entries } => {
                             //TODO: translate
@@ -3844,7 +3887,9 @@ impl Tab {
                                 format!("{entries} items")
                             }
                         }
-                        ItemMetadata::SimpleFile { size } => format_size_with_units(*size, use_binary_units),
+                        ItemMetadata::SimpleFile { size } => {
+                            format_size_with_units(*size, use_binary_units)
+                        }
                         #[cfg(feature = "gvfs")]
                         ItemMetadata::GvfsPath {
                             size_opt,
@@ -3861,80 +3906,86 @@ impl Tab {
                                     None => String::new(),
                                 }
                             } else {
-                                format_size_with_units(size_opt.unwrap_or_default(), use_binary_units)
+                                format_size_with_units(
+                                    size_opt.unwrap_or_default(),
+                                    use_binary_units,
+                                )
                             }
                         }
                     };
 
-                    let row = if condensed {
-                        widget::row::with_children([
-                            widget::icon::icon(item.icon_handle_list_condensed.clone())
-                                .content_fit(ContentFit::Contain)
-                                .size(icon_size)
-                                .into(),
-                            widget::column::with_children([
-                                Item::list_display_name(item.display_name.clone()).into(),
-                                //TODO: translate?
-                                widget::text::caption(format!("{modified_text} - {size_text}"))
-                                    .into(),
-                            ])
-                            .into(),
-                        ])
-                        .height(Length::Fixed(f32::from(row_height)))
-                        .align_y(Alignment::Center)
-                        .spacing(space_xxs)
-                    } else if is_search {
-                        widget::row::with_children([
-                            widget::icon::icon(item.icon_handle_list_condensed.clone())
-                                .content_fit(ContentFit::Contain)
-                                .size(icon_size)
-                                .into(),
-                            widget::column::with_children([
-                                Item::list_display_name(item.display_name.clone())
-                                    .ellipsize(text::Ellipsize::Middle(
-                                        text::EllipsizeHeightLimit::Lines(1),
-                                    ))
-                                    .into(),
-                                widget::text::caption(match item.path_opt() {
-                                    Some(path) => path.display().to_string(),
-                                    None => String::new(),
-                                })
-                                .ellipsize(text::Ellipsize::Middle(
-                                    text::EllipsizeHeightLimit::Lines(1),
-                                ))
-                                .into(),
-                            ])
-                            .width(Length::Fill)
-                            .into(),
-                            widget::text::body(modified_text.clone())
-                                .width(Length::Fixed(modified_width))
-                                .into(),
-                            widget::text::body(size_text.clone())
-                                .width(Length::Fixed(size_width))
-                                .into(),
-                        ])
-                        .height(Length::Fixed(f32::from(row_height)))
-                        .align_y(Alignment::Center)
-                        .spacing(space_xxs)
+                    let file_type = item.type_description();
+                    let search_path = if is_search {
+                        item.path_opt().map(|path| path.display().to_string())
                     } else {
-                        widget::row::with_children([
-                            widget::icon::icon(item.icon_handle_list.clone())
-                                .content_fit(ContentFit::Contain)
-                                .size(icon_size)
-                                .into(),
-                            Item::list_display_name(item.display_name.clone())
-                                .width(Length::Fill)
-                                .into(),
-                            widget::text::body(modified_text.clone())
-                                .width(Length::Fixed(modified_width))
-                                .into(),
-                            widget::text::body(size_text.clone())
-                                .width(Length::Fixed(size_width))
-                                .into(),
-                        ])
-                        .height(Length::Fixed(f32::from(row_height)))
-                        .align_y(Alignment::Center)
-                        .spacing(space_xxs)
+                        None
+                    };
+                    let single_line = |label: String| {
+                        widget::text::body(label)
+                            .wrapping(text::Wrapping::None)
+                            .ellipsize(text::Ellipsize::End(text::EllipsizeHeightLimit::Lines(1)))
+                    };
+                    let row = || {
+                        let icon_handle = if condensed || is_search {
+                            &item.icon_handle_list_condensed
+                        } else {
+                            &item.icon_handle_list
+                        };
+                        let mut row = widget::row::with_capacity(5)
+                            .push(
+                                widget::icon::icon(icon_handle.clone())
+                                    .content_fit(ContentFit::Contain)
+                                    .size(icon_size),
+                            )
+                            .height(Length::Fixed(f32::from(row_height)))
+                            .align_y(Alignment::Center)
+                            .spacing(space_xxs);
+                        let name = Item::list_display_name(item.display_name.clone());
+                        if condensed {
+                            let secondary = [
+                                file_type.as_ref(),
+                                &size_text,
+                                search_path.as_deref().unwrap_or(&modified_text),
+                            ]
+                            .into_iter()
+                            .filter(|part| !part.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · ");
+                            row.push(
+                                widget::column::with_capacity(2)
+                                    .push(name)
+                                    .push(
+                                        widget::text::caption(secondary)
+                                            .wrapping(text::Wrapping::None)
+                                            .ellipsize(text::Ellipsize::End(
+                                                text::EllipsizeHeightLimit::Lines(1),
+                                            )),
+                                    )
+                                    .width(Length::Fill),
+                            )
+                        } else {
+                            row = if let Some(path) = &search_path {
+                                row.push(
+                                    widget::column::with_capacity(2)
+                                        .push(name)
+                                        .push(widget::text::caption(path.clone()).ellipsize(
+                                            text::Ellipsize::Middle(
+                                                text::EllipsizeHeightLimit::Lines(1),
+                                            ),
+                                        ))
+                                        .width(Length::Fill),
+                                )
+                            } else {
+                                row.push(name.width(Length::Fill))
+                            };
+                            row.push(single_line(modified_text.clone()).width(LIST_MODIFIED_WIDTH))
+                                .push(single_line(size_text.clone()).width(LIST_SIZE_WIDTH))
+                                .push(widget::tooltip(
+                                    single_line(file_type.to_string()).width(LIST_TYPE_WIDTH),
+                                    widget::text::body(file_type.to_string()),
+                                    widget::tooltip::Position::Bottom,
+                                ))
+                        }
                     };
 
                     let button =
@@ -3965,7 +4016,7 @@ impl Tab {
                             )
                         };
 
-                    let button_row = button(row.into());
+                    let button_row = button(row().into());
                     let button_row: Element<_> = if item.metadata.is_dir()
                         && let Some(location) = item.location_opt.as_ref()
                     {
@@ -3979,75 +4030,8 @@ impl Tab {
                             Element::from(
                                 space::vertical().height(Length::Fixed(f32::from(row_height))),
                             )
-                        } else if condensed {
-                            widget::row::with_children([
-                                widget::icon::icon(item.icon_handle_list_condensed.clone())
-                                    .content_fit(ContentFit::Contain)
-                                    .size(icon_size)
-                                    .into(),
-                                widget::column::with_children([
-                                    Item::list_display_name(item.display_name.clone()).into(),
-                                    //TODO: translate?
-                                    widget::text::body(format!("{modified_text} - {size_text}"))
-                                        .into(),
-                                ])
-                                .into(),
-                            ])
-                            .align_y(Alignment::Center)
-                            .spacing(space_xxs)
-                            .into()
-                        } else if is_search {
-                            widget::row::with_children([
-                                widget::icon::icon(item.icon_handle_list_condensed.clone())
-                                    .content_fit(ContentFit::Contain)
-                                    .size(icon_size)
-                                    .into(),
-                                widget::column::with_children([
-                                    Item::list_display_name(item.display_name.clone())
-                                        .ellipsize(text::Ellipsize::Middle(
-                                            text::EllipsizeHeightLimit::Lines(1),
-                                        ))
-                                        .into(),
-                                    widget::text::caption(match item.path_opt() {
-                                        Some(path) => path.display().to_string(),
-                                        None => String::new(),
-                                    })
-                                    .ellipsize(text::Ellipsize::Middle(
-                                        text::EllipsizeHeightLimit::Lines(1),
-                                    ))
-                                    .into(),
-                                ])
-                                .width(Length::Fill)
-                                .into(),
-                                widget::text::body(modified_text.clone())
-                                    .width(Length::Fixed(modified_width))
-                                    .into(),
-                                widget::text::body(size_text.clone())
-                                    .width(Length::Fixed(size_width))
-                                    .into(),
-                            ])
-                            .align_y(Alignment::Center)
-                            .spacing(space_xxs)
-                            .into()
                         } else {
-                            widget::row::with_children([
-                                widget::icon::icon(item.icon_handle_list.clone())
-                                    .content_fit(ContentFit::Contain)
-                                    .size(icon_size)
-                                    .into(),
-                                Item::list_display_name(item.display_name.clone())
-                                    .width(Length::Fill)
-                                    .into(),
-                                widget::text(modified_text)
-                                    .width(Length::Fixed(modified_width))
-                                    .into(),
-                                widget::text::body(size_text)
-                                    .width(Length::Fixed(size_width))
-                                    .into(),
-                            ])
-                            .align_y(Alignment::Center)
-                            .spacing(space_xxs)
-                            .into()
+                            row().into()
                         };
                         if item.state.selected {
                             drag_items.push(
@@ -4082,7 +4066,7 @@ impl Tab {
         }
         //TODO: HACK If we don't reach the bottom of the view, go ahead and add a spacer to do that
         {
-            let top_deduct = (if condensed || is_search { 6 } else { 9 }) * space_xxs;
+            let top_deduct = (if condensed { 6 } else { 9 }) * space_xxs;
 
             self.item_view_size_opt
                 .set(self.size_opt.get().map(|s| Size {
@@ -4383,7 +4367,7 @@ impl Tab {
         )));
 
         let mut total_size: u64 = 0;
-        let mut mime_type_counts: BTreeMap<String, u64> = BTreeMap::new();
+        let mut type_counts = BTreeMap::new();
         let mut user_name: BTreeSet<String> = BTreeSet::new();
         let mut mode_user: BTreeSet<u32> = BTreeSet::new();
         let mut group_name: BTreeSet<String> = BTreeSet::new();
@@ -4393,7 +4377,7 @@ impl Tab {
         let mut dir_size_error: Option<String> = None;
 
         for item in selected_items.iter() {
-            *mime_type_counts.entry(item.mime.to_string()).or_insert(0) += 1;
+            *type_counts.entry(item.type_description()).or_insert(0_u64) += 1;
 
             if let Some(metadata) = item.file_metadata() {
                 if metadata.is_dir() {
@@ -4431,18 +4415,22 @@ impl Tab {
                 }
             }
         }
-        let mut mime_types: Vec<(String, u64)> = mime_type_counts.into_iter().collect();
-        mime_types.sort_by(|(_, v1), (_, v2)| v2.cmp(v1));
+        let mut types: Vec<_> = type_counts.into_iter().collect();
+        types.sort_by(|(a, count_a), (b, count_b)| {
+            count_b
+                .cmp(count_a)
+                .then_with(|| LANGUAGE_SORTER.compare(a, b))
+        });
 
         // Limit the number of displayed mime types
-        let limit = usize::min(10, mime_types.len());
+        let limit = usize::min(10, types.len());
 
-        let mut mime_type_strings: Vec<String> = mime_types[..limit]
+        let mut mime_type_strings: Vec<String> = types[..limit]
             .iter()
             .map(|(mime, count)| format!("{} ({})", mime, count))
             .collect();
 
-        if mime_types.len() > limit {
+        if types.len() > limit {
             mime_type_strings.push("...".to_string());
         }
 
@@ -4469,13 +4457,11 @@ impl Tab {
 
         let mut settings = Vec::new();
         // Only allow modifying open-with if all mime types are the same
-        if mime_types.len() == 1
-            && let Some(mime) = mime_types
-                .first()
-                .and_then(|(mime, _)| mime.parse::<Mime>().ok())
+        if let Some(mime) = selected_items.first().map(|item| &item.mime)
+            && selected_items.iter().all(|item| &item.mime == mime)
             && let Some(mime_app_cache) = mime_app_cache_opt
         {
-            let mime_apps = mime_app_cache.get_apps_for_mime(&mime, false);
+            let mime_apps = mime_app_cache.get_apps_for_mime(mime, false);
             if !mime_apps.is_empty() {
                 let mime_closure = mime.clone();
                 let (names, icons) = mime_apps
@@ -4487,7 +4473,7 @@ impl Tab {
                         Element::from(
                             widget::dropdown(
                                 names,
-                                mime_apps.iter().position(|(x, _)| x.is_default(&mime)),
+                                mime_apps.iter().position(|(x, _)| x.is_default(mime)),
                                 move |index| (index, mime_closure.clone()),
                             )
                             .icons(Cow::Owned(icons)),

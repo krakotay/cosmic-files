@@ -28,6 +28,18 @@ name = Name
 modified = Modified
 trashed-on = Trashed
 size = Size
+filetype = Type
+filetype-folder = Folder
+filetype-program = Program
+filetype-binary = Binary file
+filetype-audio = Audio
+filetype-font = Font
+filetype-image = Image
+filetype-text = Text document
+filetype-video = Video
+filetype-file = File
+sort-type-a-z = Type (A–Z)
+sort-type-z-a = Type (Z–A)
 
 # Progress footer
 details = Details

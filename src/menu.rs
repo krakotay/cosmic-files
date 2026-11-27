@@ -501,7 +501,8 @@ pub fn dialog_menu(
                         tab::HeadingOptions::Size,
                         false,
                     ),
-                    //TODO: sort by type
+                    sort_item(fl!("sort-type-a-z"), tab::HeadingOptions::FileType, true),
+                    sort_item(fl!("sort-type-z-a"), tab::HeadingOptions::FileType, false),
                 ],
             ),
         ),
@@ -742,7 +743,8 @@ pub fn menu_bar<'a>(
                             tab::HeadingOptions::Size,
                             false,
                         ),
-                        //TODO: sort by type
+                        sort_item(fl!("sort-type-a-z"), tab::HeadingOptions::FileType, true),
+                        sort_item(fl!("sort-type-z-a"), tab::HeadingOptions::FileType, false),
                     ],
                 ),
             ],

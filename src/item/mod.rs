@@ -8,12 +8,12 @@ use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 
 use crate::config::IconSizes;
 use crate::format_time::{date_time_formatter, format_time, time_formatter};
 use crate::location::Location;
-use crate::mime_icon::{mime_for_path, mime_icon};
+use crate::mime_icon::{mime_for_path, mime_icon, mime_type_description};
 use crate::operation::Controller;
 use crate::tab::{
     MODE_NAMES, MODE_SHIFT_GROUP, MODE_SHIFT_OTHER, MODE_SHIFT_USER, Message, THUMBNAIL_SIZE,
@@ -532,6 +532,23 @@ impl Item {
             )))
     }
 
+    pub(crate) fn type_description(&self) -> Arc<str> {
+        if self.metadata.is_dir() {
+            return fl!("filetype-folder").into();
+        }
+
+        #[cfg(unix)]
+        let is_executable = matches!(
+            &self.metadata,
+            ItemMetadata::Path { metadata, .. } if metadata.is_file()
+                && std::os::unix::fs::MetadataExt::mode(metadata) & 0o111 != 0
+        );
+        #[cfg(not(unix))]
+        let is_executable = false;
+
+        mime_type_description(&self.mime, is_executable)
+    }
+
     pub fn path_opt(&self) -> Option<&PathBuf> {
         self.location_opt.as_ref()?.path_opt()
     }
@@ -627,7 +644,7 @@ impl Item {
         details = details.push(widget::selectable_text::heading(self.name.clone()));
         details = details.push(widget::text::body(fl!(
             "type",
-            mime = self.mime.to_string()
+            mime = self.type_description().as_ref()
         )));
         let mut settings = Vec::new();
         if let Some(mime_app_cache) = mime_app_cache_opt {

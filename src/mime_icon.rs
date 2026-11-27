@@ -5,9 +5,61 @@ use mime_guess::Mime;
 use rustc_hash::FxHashMap;
 use std::fs;
 use std::path::Path;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
+
+use crate::fl;
 
 pub const FALLBACK_MIME_ICON: &str = "text-x-generic";
+
+#[cfg(feature = "gvfs")]
+static MIME_DESCRIPTION_CACHE: LazyLock<Mutex<FxHashMap<Mime, Arc<str>>>> =
+    LazyLock::new(|| Mutex::new(FxHashMap::default()));
+
+/// Use the system MIME database for specific types and localized names for generic ones.
+pub fn mime_type_description(mime: &Mime, is_executable: bool) -> Arc<str> {
+    if *mime == "inode/directory" {
+        return fl!("filetype-folder").into();
+    }
+    if *mime == "application/octet-stream" {
+        return if is_executable {
+            fl!("filetype-program").into()
+        } else {
+            fl!("filetype-binary").into()
+        };
+    }
+
+    #[cfg(feature = "gvfs")]
+    {
+        MIME_DESCRIPTION_CACHE
+            .lock()
+            .unwrap()
+            .entry(mime.clone())
+            .or_insert_with(|| {
+                let content_type = mime.essence_str();
+                let description = gio::content_type_get_description(content_type);
+                if description.is_empty() || description.contains(content_type) {
+                    generic_type_description(mime).into()
+                } else {
+                    Arc::from(description.as_str())
+                }
+            })
+            .clone()
+    }
+
+    #[cfg(not(feature = "gvfs"))]
+    generic_type_description(mime).into()
+}
+
+fn generic_type_description(mime: &Mime) -> String {
+    match mime.type_().as_str() {
+        "audio" => fl!("filetype-audio"),
+        "font" => fl!("filetype-font"),
+        "image" => fl!("filetype-image"),
+        "text" => fl!("filetype-text"),
+        "video" => fl!("filetype-video"),
+        _ => fl!("filetype-file"),
+    }
+}
 
 #[derive(Debug, Eq, Hash, PartialEq)]
 struct MimeIconKey {
