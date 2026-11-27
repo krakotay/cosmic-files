@@ -341,6 +341,13 @@ type-to-search = Type to search
 type-to-search-recursive = Searches the current folder and all subfolders
 type-to-search-enter-path = Enters the path to the directory or file
 type-to-search-select = Selects the first matching file or folder
+type-to-search-glob = Filters and searches using glob patterns
+glob-search-placeholder = Glob (*.pdf)
+glob-search-navigation = Glob · Quick navigation in the current folder. Use **/ to include subfolders.
+glob-search-path = Glob search in { $folder }
+glob-search-recursive = Recursive glob search in { $folder }
+glob-search-title = Glob “{ $pattern }” in { $folder }
+glob-search-invalid = Invalid glob pattern
 
 # Context menu
 add-to-sidebar = Add to sidebar

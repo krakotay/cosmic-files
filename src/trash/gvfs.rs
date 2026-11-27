@@ -1,6 +1,5 @@
 use gio::prelude::*;
 use mime_guess::mime;
-use regex::Regex;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -345,7 +344,7 @@ impl TrashExt for Trash {
         items
     }
 
-    fn scan_search<F: Fn(SearchItem) -> bool + Sync>(callback: F, regex: &Regex) {
+    fn scan_search<F: Fn(SearchItem) -> bool + Sync>(callback: F, matches: impl Fn(&str) -> bool) {
         let entries = match Self::list() {
             Ok(entries) => entries,
             Err(err) => {
@@ -357,7 +356,7 @@ impl TrashExt for Trash {
         for entry in entries {
             let name = entry.name.to_string_lossy();
             let size = entry.size;
-            if regex.is_match(&name) && !callback(SearchItem::Trash(entry, size)) {
+            if matches(&name) && !callback(SearchItem::Trash(entry, size)) {
                 break;
             }
         }

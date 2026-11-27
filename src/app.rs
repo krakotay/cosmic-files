@@ -78,7 +78,7 @@ use crate::operation::{
     copy_unique_path,
 };
 use crate::spawn_detached::spawn_detached;
-use crate::tab::{self, HOVER_DURATION, HeadingOptions, SORT_OPTION_FALLBACK, Tab};
+use crate::tab::{self, HOVER_DURATION, HeadingOptions, SORT_OPTION_FALLBACK, SearchUpdate, Tab};
 use crate::trash::{Trash, TrashExt};
 use crate::zoom::{zoom_in_view, zoom_out_view, zoom_to_default};
 use crate::{FxOrderMap, context_action, fl, home_dir, menu, mime_icon};
@@ -1566,12 +1566,7 @@ impl App {
     }
 
     fn search_get(&self) -> Option<&str> {
-        let entity = self.tab_model.active();
-        let tab = self.tab_model.data::<Tab>(entity)?;
-        match &tab.location {
-            Location::Search(_, term, ..) => Some(term),
-            _ => None,
-        }
+        self.tab_model.active_data::<Tab>()?.search_term()
     }
 
     fn search_set_active(&mut self, term_opt: Option<String>) -> Task<Message> {
@@ -1581,64 +1576,55 @@ impl App {
 
     fn search_set(
         &mut self,
-        tab: Entity,
-        term_opt: Option<String>,
+        entity: Entity,
+        term: Option<String>,
         selection_paths: Option<Vec<PathBuf>>,
     ) -> Task<Message> {
-        let mut title_location_opt = None;
-        if let Some(tab) = self.tab_model.data_mut::<Tab>(tab) {
-            let location_opt = match term_opt {
-                Some(term) => {
-                    let search_location = if let Some(path) = tab.location.path_opt() {
-                        Some(SearchLocation::Path(path.clone()))
-                    } else if tab.location.is_recents() {
-                        Some(SearchLocation::Recents)
-                    } else if tab.location.is_trash() {
-                        Some(SearchLocation::Trash)
-                    } else {
-                        None
-                    };
+        let focus_search = term.is_some() && entity == self.tab_model.active();
+        let Some(tab) = self.tab_model.data_mut::<Tab>(entity) else {
+            return Task::none();
+        };
+        let update = tab.set_search(term, self.config.type_to_search.search_mode());
+        if update == SearchUpdate::Unchanged {
+            return Task::none();
+        }
 
-                    search_location.map(|search_location| {
-                        (
-                            Location::Search(
-                                search_location,
-                                term,
-                                tab.config.show_hidden,
-                                Instant::now(),
-                            ),
-                            true,
-                        )
-                    })
-                }
-                None => match &tab.location {
-                    Location::Search(search_location, ..) => match search_location {
-                        SearchLocation::Path(path) => Some((Location::Path(path.clone()), false)),
-                        SearchLocation::Recents => Some((Location::Recents, false)),
-                        SearchLocation::Trash => Some((Location::Trash, false)),
-                    },
-                    _ => None,
-                },
-            };
-            if let Some((location, focus_search)) = location_opt {
-                tab.change_location(&location, None);
-                title_location_opt = Some((tab.title(), tab.location.clone(), focus_search));
+        let mut tasks = Vec::new();
+        match update {
+            SearchUpdate::LocationChanged => {
+                let location = tab.location.clone();
+                let title = tab.title();
+                self.tab_model.text_set(entity, title);
+                tasks.push(self.update_title());
+                tasks.push(self.update_watcher());
+                tasks.push(self.rescan_tab(entity, location, selection_paths));
             }
-        }
-        if let Some((title, location, focus_search)) = title_location_opt {
-            self.tab_model.text_set(tab, title);
-            return Task::batch([
-                self.update_title(),
-                self.update_watcher(),
-                self.rescan_tab(tab, location, selection_paths),
-                if focus_search {
-                    widget::text_input::focus(self.search_id.clone())
-                } else {
-                    Task::none()
+            SearchUpdate::Filtered => tasks.push(scrollable::scroll_to(
+                tab.scrollable_id.clone(),
+                AbsoluteOffset {
+                    x: Some(0.0),
+                    y: Some(0.0),
                 },
-            ]);
+            )),
+            SearchUpdate::Unchanged => {}
         }
-        Task::none()
+        if focus_search {
+            tasks.push(widget::text_input::focus(self.search_id.clone()));
+        }
+        Task::batch(tasks)
+    }
+
+    fn update_search_mode(&mut self, previous: TypeToSearch) -> Task<Message> {
+        let mut tasks = Vec::new();
+        if previous.search_mode() != self.config.type_to_search.search_mode() {
+            let tabs: Vec<_> = self.tab_model.iter().collect();
+            tasks.extend(
+                tabs.into_iter()
+                    .map(|entity| self.search_set(entity, None, None)),
+            );
+        }
+        tasks.push(self.update_config());
+        Task::batch(tasks)
     }
 
     fn selected_paths(
@@ -2224,6 +2210,11 @@ impl App {
                 )
                 .add(settings::item::builder(fl!("type-to-search-select")).radio(
                     TypeToSearch::SelectByPrefix,
+                    Some(self.config.type_to_search),
+                    Message::SetTypeToSearch,
+                ))
+                .add(settings::item::builder(fl!("type-to-search-glob")).radio(
+                    TypeToSearch::Glob,
                     Some(self.config.type_to_search),
                     Message::SetTypeToSearch,
                 ))
@@ -2932,10 +2923,11 @@ impl Application for App {
                     // Show details and military time are preserved for existing instances
                     let show_details = self.config.show_details;
                     let military_time = self.config.tab.military_time;
+                    let previous_search = self.config.type_to_search;
                     self.config = config;
                     self.config.show_details = show_details;
                     self.config.tab.military_time = military_time;
-                    return self.update_config();
+                    return self.update_search_mode(previous_search);
                 }
             }
             Message::Copy(entity_opt) => {
@@ -3373,7 +3365,7 @@ impl Application for App {
                         && let Some(text) = text
                     {
                         match self.config.type_to_search {
-                            TypeToSearch::Recursive => {
+                            TypeToSearch::Recursive | TypeToSearch::Glob => {
                                 let mut term = self.search_get().unwrap_or_default().to_string();
                                 term.push_str(&text);
                                 return self.search_set_active(Some(term));
@@ -4367,8 +4359,9 @@ impl Application for App {
                 return self.update_config();
             }
             Message::SetTypeToSearch(type_to_search) => {
+                let previous_search = self.config.type_to_search;
                 config_set!(type_to_search, type_to_search);
-                return self.update_config();
+                return self.update_search_mode(previous_search);
             }
             Message::SystemThemeModeChange => {
                 return self.update_config();
@@ -6440,7 +6433,9 @@ impl Application for App {
     fn header_end(&self) -> Vec<Element<'_, Self::Message>> {
         let mut elements = Vec::with_capacity(2);
 
-        if let Some(term) = self.search_get() {
+        if let Some(tab) = self.tab_model.active_data::<Tab>()
+            && let Some(term) = tab.search_term()
+        {
             if self.core.is_condensed() {
                 elements.push(
                     //TODO: selected state is not appearing different
@@ -6452,7 +6447,7 @@ impl Application for App {
                 );
             } else {
                 elements.push(
-                    widget::text_input::search_input("", term)
+                    widget::text_input::search_input(tab.search_placeholder(), term)
                         .width(Length::Fixed(240.0))
                         .id(self.search_id.clone())
                         .on_clear(Message::SearchClear)
@@ -6481,11 +6476,12 @@ impl Application for App {
         let mut tab_column = widget::column::with_capacity(4);
 
         if self.core.is_condensed()
-            && let Some(term) = self.search_get()
+            && let Some(tab) = self.tab_model.active_data::<Tab>()
+            && let Some(term) = tab.search_term()
         {
             tab_column = tab_column.push(
                 widget::container(
-                    widget::text_input::search_input("", term)
+                    widget::text_input::search_input(tab.search_placeholder(), term)
                         .width(Length::Fill)
                         .id(self.search_id.clone())
                         .on_clear(Message::SearchClear)
@@ -6493,6 +6489,15 @@ impl Application for App {
                 )
                 .padding(space_xxs),
             );
+        }
+
+        if let Some(hint) = self
+            .tab_model
+            .active_data::<Tab>()
+            .and_then(Tab::glob_search_hint)
+        {
+            tab_column = tab_column
+                .push(widget::container(widget::text::caption(hint)).padding([space_xxs, space_s]));
         }
 
         if self.tab_model.len() > 1 {

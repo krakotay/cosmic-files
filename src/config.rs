@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::FxOrderMap;
 use crate::app::App;
-use crate::location::Location;
+use crate::location::{Location, SearchMode};
 use crate::tab::{HeadingOptions, View};
 
 pub use crate::context_action::{ContextActionPreset, ContextActionSelection};
@@ -145,6 +145,17 @@ pub enum TypeToSearch {
     Recursive,
     EnterPath,
     SelectByPrefix,
+    Glob,
+}
+
+impl TypeToSearch {
+    pub(crate) fn search_mode(self) -> SearchMode {
+        if self == Self::Glob {
+            SearchMode::Glob
+        } else {
+            SearchMode::Text
+        }
+    }
 }
 
 #[derive(Clone, CosmicConfigEntry, Debug, Deserialize, Eq, PartialEq, Serialize)]

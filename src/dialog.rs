@@ -39,7 +39,7 @@ use crate::config::{
 use crate::item::{Item, ItemMetadata, folder_icon_symbolic};
 use crate::key_bind::key_binds;
 use crate::localize::LANGUAGE_SORTER;
-use crate::location::{Location, SearchLocation};
+use crate::location::Location;
 use crate::mounter::{MOUNTERS, MounterItem, MounterItems, MounterKey, MounterMessage};
 use crate::tab::{self, HeadingOptions, Tab};
 use crate::zoom::{zoom_in_view, zoom_out_view, zoom_to_default};
@@ -772,60 +772,38 @@ impl App {
     }
 
     fn search_get(&self) -> Option<&str> {
-        match &self.tab.location {
-            Location::Search(_, term, ..) => Some(term),
-            _ => None,
-        }
+        self.tab.search_term()
     }
 
-    fn search_set(&mut self, term_opt: Option<String>) -> Task<Message> {
-        let location_opt = match term_opt {
-            Some(term) => {
-                let search_location = if let Some(path) = self.tab.location.path_opt() {
-                    Some(SearchLocation::Path(path.clone()))
-                } else if self.tab.location.is_recents() {
-                    Some(SearchLocation::Recents)
-                } else if self.tab.location.is_trash() {
-                    Some(SearchLocation::Trash)
-                } else {
-                    None
-                };
-
-                search_location.map(|search_location| {
-                    (
-                        Location::Search(
-                            search_location,
-                            term,
-                            self.tab.config.show_hidden,
-                            Instant::now(),
-                        ),
-                        true,
-                    )
-                })
-            }
-            None => match &self.tab.location {
-                Location::Search(search_location, ..) => match search_location {
-                    SearchLocation::Path(path) => Some((Location::Path(path.clone()), false)),
-                    SearchLocation::Recents => Some((Location::Recents, false)),
-                    SearchLocation::Trash => Some((Location::Trash, false)),
-                },
-                _ => None,
-            },
-        };
-        if let Some((location, focus_search)) = location_opt {
-            self.tab.change_location(&location, None);
-            return Task::batch([
-                self.update_title(),
-                self.update_watcher(),
-                self.rescan_tab(None),
-                if focus_search {
-                    widget::text_input::focus(self.search_id.clone())
-                } else {
-                    Task::none()
-                },
-            ]);
+    fn search_set(&mut self, term: Option<String>) -> Task<Message> {
+        let focus_search = term.is_some();
+        let update = self
+            .tab
+            .set_search(term, self.flags.config.type_to_search.search_mode());
+        if update == tab::SearchUpdate::Unchanged {
+            return Task::none();
         }
-        Task::none()
+
+        let mut tasks = Vec::new();
+        match update {
+            tab::SearchUpdate::LocationChanged => {
+                tasks.push(self.update_title());
+                tasks.push(self.update_watcher());
+                tasks.push(self.rescan_tab(None));
+            }
+            tab::SearchUpdate::Filtered => tasks.push(scrollable::scroll_to(
+                self.tab.scrollable_id.clone(),
+                AbsoluteOffset {
+                    x: Some(0.0),
+                    y: Some(0.0),
+                },
+            )),
+            tab::SearchUpdate::Unchanged => {}
+        }
+        if focus_search {
+            tasks.push(widget::text_input::focus(self.search_id.clone()));
+        }
+        Task::batch(tasks)
     }
 
     fn update_config(&mut self) -> Task<Message> {
@@ -1226,7 +1204,7 @@ impl Application for App {
                 );
             } else {
                 elements.push(
-                    widget::text_input::search_input("", term)
+                    widget::text_input::search_input(self.tab.search_placeholder(), term)
                         .width(Length::Fixed(240.0))
                         .id(self.search_id.clone())
                         .on_clear(Message::SearchClear)
@@ -1382,9 +1360,18 @@ impl Application for App {
                     log::info!("update config");
                     // Don't overwrite military time
                     let military_time = self.flags.config.tab.military_time;
+                    let search_mode_changed = self.flags.config.type_to_search.search_mode()
+                        != config.type_to_search.search_mode();
                     self.flags.config = config;
                     self.flags.config.tab.military_time = military_time;
-                    return self.update_config();
+                    return Task::batch([
+                        if search_mode_changed {
+                            self.search_set(None)
+                        } else {
+                            Task::none()
+                        },
+                        self.update_config(),
+                    ]);
                 }
             }
             Message::DialogCancel => {
@@ -1462,7 +1449,7 @@ impl Application for App {
                     && let Some(text) = text
                 {
                     match self.flags.config.type_to_search {
-                        TypeToSearch::Recursive => {
+                        TypeToSearch::Recursive | TypeToSearch::Glob => {
                             let mut term = self.search_get().unwrap_or_default().to_string();
                             term.push_str(&text);
                             return self.search_set(Some(term));
@@ -1949,7 +1936,7 @@ impl Application for App {
         {
             col = col.push(
                 widget::container(
-                    widget::text_input::search_input("", term)
+                    widget::text_input::search_input(self.tab.search_placeholder(), term)
                         .width(Length::Fill)
                         .id(self.search_id.clone())
                         .on_clear(Message::SearchClear)
@@ -1957,6 +1944,10 @@ impl Application for App {
                 )
                 .padding(space_xxs),
             );
+        }
+
+        if let Some(hint) = self.tab.glob_search_hint() {
+            col = col.push(widget::container(widget::text::caption(hint)).padding(space_xxs));
         }
 
         col = col.push(

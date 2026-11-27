@@ -1,5 +1,4 @@
 use cosmic::widget;
-use regex::Regex;
 use std::path::Path;
 
 use crate::config::IconSizes;
@@ -42,7 +41,7 @@ pub trait TrashExt {
 
     fn scan(_sizes: IconSizes) -> Vec<Item>;
 
-    fn scan_search<F: Fn(SearchItem) -> bool + Sync>(_callback: F, _regex: &Regex);
+    fn scan_search<F: Fn(SearchItem) -> bool + Sync>(_callback: F, _matches: impl Fn(&str) -> bool);
 
     fn icon(icon_size: u16) -> widget::icon::Handle {
         widget::icon::from_name(if Self::is_empty() {

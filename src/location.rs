@@ -80,7 +80,7 @@ pub enum Location {
     Network(String, String, Option<PathBuf>),
     Path(PathBuf),
     Recents,
-    Search(SearchLocation, String, bool, Instant),
+    Search(SearchLocation, String, bool, Instant, SearchMode),
     Trash,
 }
 
@@ -167,11 +167,12 @@ impl Location {
                 Self::Desktop(path, display.clone(), *desktop_config)
             }
             Self::Path(..) => Self::Path(path),
-            Self::Search(SearchLocation::Path(_), term, show_hidden, time) => Self::Search(
+            Self::Search(SearchLocation::Path(_), term, show_hidden, time, mode) => Self::Search(
                 SearchLocation::Path(path),
                 term.clone(),
                 *show_hidden,
                 *time,
+                *mode,
             ),
 
             other => other.clone(),
@@ -224,13 +225,16 @@ impl Location {
                 let (name, _) = folder_name(path);
                 name
             }
-            Self::Search(location, term, ..) => {
+            Self::Search(location, term, _, _, mode) => {
                 let name = match location {
                     SearchLocation::Path(path) => folder_name(path).0,
                     SearchLocation::Trash => fl!("trash"),
                     SearchLocation::Recents => fl!("recents"),
                 };
 
+                if *mode == SearchMode::Glob {
+                    return fl!("glob-search-title", pattern = term.as_str(), folder = name);
+                }
                 //TODO: translate
                 format!("Search \"{term}\": {name}")
             }
@@ -287,11 +291,40 @@ impl Location {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum SearchMode {
+    Text,
+    Glob,
+}
+
+pub(crate) fn has_globstar(pattern: &str) -> bool {
+    pattern.split(path::is_separator).any(|part| part == "**")
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum SearchLocation {
     Path(PathBuf),
     Recents,
     Trash,
+}
+
+impl SearchLocation {
+    pub fn from_location(location: &Location) -> Option<Self> {
+        match location {
+            Location::Search(root, ..) => Some(root.clone()),
+            Location::Recents => Some(Self::Recents),
+            Location::Trash => Some(Self::Trash),
+            _ => location.path_opt().cloned().map(Self::Path),
+        }
+    }
+
+    pub fn base_location(&self) -> Location {
+        match self {
+            Self::Path(path) => Location::Path(path.clone()),
+            Self::Recents => Location::Recents,
+            Self::Trash => Location::Trash,
+        }
+    }
 }
 
 impl std::fmt::Display for SearchLocation {

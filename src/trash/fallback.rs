@@ -1,5 +1,4 @@
 use mime_guess::mime;
-use regex::Regex;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -54,5 +53,9 @@ impl TrashExt for Trash {
         Vec::new()
     }
 
-    fn scan_search<F: Fn(SearchItem) -> bool + Sync>(_callback: F, _regex: &Regex) {}
+    fn scan_search<F: Fn(SearchItem) -> bool + Sync>(
+        _callback: F,
+        _matches: impl Fn(&str) -> bool,
+    ) {
+    }
 }
