@@ -189,6 +189,7 @@ pub enum Action {
     TabViewGrid,
     TabViewList,
     ToggleFoldersFirst,
+    ToggleGlobSearch,
     ToggleShowHidden,
     ToggleSort(HeadingOptions),
     WindowClose,
@@ -268,6 +269,7 @@ impl Action {
             Self::TabViewGrid => Message::TabView(entity_opt, tab::View::Grid),
             Self::TabViewList => Message::TabView(entity_opt, tab::View::List),
             Self::ToggleFoldersFirst => Message::ToggleFoldersFirst,
+            Self::ToggleGlobSearch => Message::ToggleGlobSearch,
             Self::ToggleShowHidden => Message::ToggleShowHidden,
             Self::ToggleSort(sort) => {
                 Message::TabMessage(entity_opt, tab::Message::ToggleSort(*sort))
@@ -457,6 +459,7 @@ pub enum Message {
     TimeConfigChange(TimeConfig),
     ToggleContextPage(ContextPage),
     ToggleFoldersFirst,
+    ToggleGlobSearch,
     ToggleShowHidden,
     Undo(usize),
     UndoTrash(widget::ToastId, Arc<[PathBuf]>),
@@ -1584,7 +1587,7 @@ impl App {
         let Some(tab) = self.tab_model.data_mut::<Tab>(entity) else {
             return Task::none();
         };
-        let update = tab.set_search(term, self.config.type_to_search.search_mode());
+        let update = tab.set_search(term, self.config.effective_type_to_search().search_mode());
         if update == SearchUpdate::Unchanged {
             return Task::none();
         }
@@ -1616,7 +1619,7 @@ impl App {
 
     fn update_search_mode(&mut self, previous: TypeToSearch) -> Task<Message> {
         let mut tasks = Vec::new();
-        if previous.search_mode() != self.config.type_to_search.search_mode() {
+        if previous.search_mode() != self.config.effective_type_to_search().search_mode() {
             let tabs: Vec<_> = self.tab_model.iter().collect();
             tasks.extend(
                 tabs.into_iter()
@@ -2197,25 +2200,20 @@ impl App {
                 .add(
                     settings::item::builder(fl!("type-to-search-recursive")).radio(
                         TypeToSearch::Recursive,
-                        Some(self.config.type_to_search),
+                        Some(self.config.legacy_type_to_search()),
                         Message::SetTypeToSearch,
                     ),
                 )
                 .add(
                     settings::item::builder(fl!("type-to-search-enter-path")).radio(
                         TypeToSearch::EnterPath,
-                        Some(self.config.type_to_search),
+                        Some(self.config.legacy_type_to_search()),
                         Message::SetTypeToSearch,
                     ),
                 )
                 .add(settings::item::builder(fl!("type-to-search-select")).radio(
                     TypeToSearch::SelectByPrefix,
-                    Some(self.config.type_to_search),
-                    Message::SetTypeToSearch,
-                ))
-                .add(settings::item::builder(fl!("type-to-search-glob")).radio(
-                    TypeToSearch::Glob,
-                    Some(self.config.type_to_search),
+                    Some(self.config.legacy_type_to_search()),
                     Message::SetTypeToSearch,
                 ))
                 .into(),
@@ -2923,7 +2921,7 @@ impl Application for App {
                     // Show details and military time are preserved for existing instances
                     let show_details = self.config.show_details;
                     let military_time = self.config.tab.military_time;
-                    let previous_search = self.config.type_to_search;
+                    let previous_search = self.config.effective_type_to_search();
                     self.config = config;
                     self.config.show_details = show_details;
                     self.config.tab.military_time = military_time;
@@ -3364,7 +3362,7 @@ impl Application for App {
                         && matches!(key, Key::Character(_))
                         && let Some(text) = text
                     {
-                        match self.config.type_to_search {
+                        match self.config.effective_type_to_search() {
                             TypeToSearch::Recursive | TypeToSearch::Glob => {
                                 let mut term = self.search_get().unwrap_or_default().to_string();
                                 term.push_str(&text);
@@ -4359,7 +4357,7 @@ impl Application for App {
                 return self.update_config();
             }
             Message::SetTypeToSearch(type_to_search) => {
-                let previous_search = self.config.type_to_search;
+                let previous_search = self.config.effective_type_to_search();
                 config_set!(type_to_search, type_to_search);
                 return self.update_search_mode(previous_search);
             }
@@ -4460,6 +4458,12 @@ impl Application for App {
                 let mut config = self.config.tab;
                 config.folders_first = !config.folders_first;
                 return self.update(Message::TabConfig(config));
+            }
+            Message::ToggleGlobSearch => {
+                let previous = self.config.effective_type_to_search();
+                let enabled = !self.config.glob_search_enabled();
+                config_set!(use_glob_search, Some(enabled));
+                return self.update_search_mode(previous);
             }
             Message::ToggleShowHidden => {
                 let mut config = self.config.tab;

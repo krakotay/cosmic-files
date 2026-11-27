@@ -222,6 +222,7 @@ pub struct Config {
     pub show_recents: bool,
     pub tab: TabConfig,
     pub type_to_search: TypeToSearch,
+    pub use_glob_search: Option<bool>,
 }
 
 impl Config {
@@ -251,6 +252,27 @@ impl Config {
             App::APP_ID.into(),
             CONFIG_VERSION,
         )
+    }
+
+    pub(crate) fn glob_search_enabled(&self) -> bool {
+        // Existing profiles stored glob as a type-to-search option.
+        self.use_glob_search
+            .unwrap_or(self.type_to_search == TypeToSearch::Glob)
+    }
+
+    pub(crate) fn legacy_type_to_search(&self) -> TypeToSearch {
+        match self.type_to_search {
+            TypeToSearch::Glob => TypeToSearch::Recursive,
+            mode => mode,
+        }
+    }
+
+    pub(crate) fn effective_type_to_search(&self) -> TypeToSearch {
+        if self.glob_search_enabled() {
+            TypeToSearch::Glob
+        } else {
+            self.legacy_type_to_search()
+        }
     }
 
     /// Construct tab config for dialog
@@ -287,6 +309,7 @@ impl Default for Config {
             show_recents: true,
             tab: TabConfig::default(),
             type_to_search: TypeToSearch::Recursive,
+            use_glob_search: None,
         }
     }
 }

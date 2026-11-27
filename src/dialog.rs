@@ -777,9 +777,10 @@ impl App {
 
     fn search_set(&mut self, term: Option<String>) -> Task<Message> {
         let focus_search = term.is_some();
-        let update = self
-            .tab
-            .set_search(term, self.flags.config.type_to_search.search_mode());
+        let update = self.tab.set_search(
+            term,
+            self.flags.config.effective_type_to_search().search_mode(),
+        );
         if update == tab::SearchUpdate::Unchanged {
             return Task::none();
         }
@@ -1360,8 +1361,9 @@ impl Application for App {
                     log::info!("update config");
                     // Don't overwrite military time
                     let military_time = self.flags.config.tab.military_time;
-                    let search_mode_changed = self.flags.config.type_to_search.search_mode()
-                        != config.type_to_search.search_mode();
+                    let search_mode_changed =
+                        self.flags.config.effective_type_to_search().search_mode()
+                            != config.effective_type_to_search().search_mode();
                     self.flags.config = config;
                     self.flags.config.tab.military_time = military_time;
                     return Task::batch([
@@ -1448,7 +1450,7 @@ impl Application for App {
                     && matches!(key, Key::Character(_))
                     && let Some(text) = text
                 {
-                    match self.flags.config.type_to_search {
+                    match self.flags.config.effective_type_to_search() {
                         TypeToSearch::Recursive | TypeToSearch::Glob => {
                             let mut term = self.search_get().unwrap_or_default().to_string();
                             term.push_str(&text);

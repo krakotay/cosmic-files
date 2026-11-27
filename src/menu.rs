@@ -687,6 +687,12 @@ pub fn menu_bar<'a>(
                             Action::ToggleShowHidden,
                         ),
                         menu::Item::CheckBox(
+                            fl!("use-glob-search"),
+                            None,
+                            config.glob_search_enabled(),
+                            Action::ToggleGlobSearch,
+                        ),
+                        menu::Item::CheckBox(
                             fl!("list-directories-first"),
                             None,
                             tab_opt.is_some_and(|tab| tab.config.folders_first),
