@@ -642,10 +642,8 @@ impl Item {
 
         let mut details = widget::column::with_capacity(8).spacing(space_xxxs);
         details = details.push(widget::selectable_text::heading(self.name.clone()));
-        details = details.push(widget::text::body(fl!(
-            "type",
-            mime = self.type_description().as_ref()
-        )));
+        let file_type = self.type_description();
+        details = details.push(widget::text::body(fl!("type", mime = file_type.as_ref())));
         let mut settings = Vec::new();
         if let Some(mime_app_cache) = mime_app_cache_opt {
             let mime_apps = mime_app_cache.get_apps_for_mime(&self.mime, false);
