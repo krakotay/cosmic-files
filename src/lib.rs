@@ -47,24 +47,25 @@ pub(crate) fn err_str<T: ToString>(err: T) -> String {
     err.to_string()
 }
 
-//TODO: translate, add more levels?
 pub fn format_size(size: u64) -> String {
-    const KB: u64 = 1000;
-    const MB: u64 = 1000 * KB;
-    const GB: u64 = 1000 * MB;
-    const TB: u64 = 1000 * GB;
+    format_size_with_units(size, false)
+}
 
-    if size >= TB {
-        format!("{:.1} TB", size as f64 / TB as f64)
-    } else if size >= GB {
-        format!("{:.1} GB", size as f64 / GB as f64)
-    } else if size >= MB {
-        format!("{:.1} MB", size as f64 / MB as f64)
-    } else if size >= KB {
-        format!("{:.1} KB", size as f64 / KB as f64)
+pub(crate) fn format_size_with_units(size: u64, use_binary_units: bool) -> String {
+    let (base, units) = if use_binary_units {
+        (1024_u64, ["KiB", "MiB", "GiB", "TiB"])
     } else {
-        format!("{size} B")
+        (1000_u64, ["KB", "MB", "GB", "TB"])
+    };
+
+    for (index, unit) in units.iter().enumerate().rev() {
+        let divisor = base.pow(index as u32 + 1);
+        if size >= divisor {
+            return format!("{:.1} {unit}", size as f64 / divisor as f64);
+        }
     }
+
+    format!("{size} B")
 }
 
 pub fn desktop_dir() -> PathBuf {

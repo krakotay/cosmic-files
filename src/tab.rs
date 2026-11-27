@@ -60,7 +60,7 @@ use crate::location::{EditLocation, Location, SearchLocation};
 use crate::operation::{Controller, OperationError};
 use crate::scan::scan_search;
 use crate::trash::TrashItemSize;
-use crate::{FxOrderMap, fl, format_size, menu, mime_app, mouse_area};
+use crate::{FxOrderMap, fl, format_size_with_units, menu, mime_app, mouse_area};
 
 pub const DOUBLE_CLICK_DURATION: Duration = Duration::from_millis(500);
 pub const HOVER_DURATION: Duration = Duration::from_millis(1600);
@@ -3721,6 +3721,7 @@ impl Tab {
         let TabConfig {
             show_hidden,
             icon_sizes,
+            use_binary_units,
             ..
         } = self.config;
 
@@ -3821,7 +3822,7 @@ impl Tab {
                                     String::new()
                                 }
                             } else {
-                                format_size(metadata.len())
+                                format_size_with_units(metadata.len(), use_binary_units)
                             }
                         }
                         ItemMetadata::Trash { size, .. } => match size {
@@ -3833,7 +3834,7 @@ impl Tab {
                                     format!("{entries} items")
                                 }
                             }
-                            TrashItemSize::Bytes(bytes) => format_size(*bytes),
+                            TrashItemSize::Bytes(bytes) => format_size_with_units(*bytes, use_binary_units),
                         },
                         ItemMetadata::SimpleDir { entries } => {
                             //TODO: translate
@@ -3843,7 +3844,7 @@ impl Tab {
                                 format!("{entries} items")
                             }
                         }
-                        ItemMetadata::SimpleFile { size } => format_size(*size),
+                        ItemMetadata::SimpleFile { size } => format_size_with_units(*size, use_binary_units),
                         #[cfg(feature = "gvfs")]
                         ItemMetadata::GvfsPath {
                             size_opt,
@@ -3860,7 +3861,7 @@ impl Tab {
                                     None => String::new(),
                                 }
                             } else {
-                                format_size(size_opt.unwrap_or_default())
+                                format_size_with_units(size_opt.unwrap_or_default(), use_binary_units)
                             }
                         }
                     };
@@ -4456,7 +4457,7 @@ impl Tab {
             } else if let Some(error) = dir_size_error {
                 error
             } else {
-                format_size(total_size)
+                format_size_with_units(total_size, self.config.use_binary_units)
             }
         };
 

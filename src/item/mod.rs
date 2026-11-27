@@ -20,7 +20,7 @@ use crate::tab::{
     get_mode_part, set_mode_part, text_editor_class,
 };
 use crate::trash::{TrashItem, TrashItemSize, item_from_trash_entry};
-use crate::{fl, format_size, mime_app};
+use crate::{fl, format_size_with_units, mime_app};
 
 mod fs_kind;
 mod metadata;
@@ -607,6 +607,7 @@ impl Item {
         &'a self,
         mime_app_cache_opt: Option<&'a mime_app::MimeAppCache>,
         military_time: bool,
+        use_binary_units: bool,
     ) -> Element<'a, Message> {
         let cosmic_theme::Spacing {
             space_xxxs,
@@ -662,7 +663,7 @@ impl Item {
                 }
                 let size = match &self.dir_size {
                     DirSize::Calculating(_) => fl!("calculating"),
-                    DirSize::Directory(size) => format_size(*size),
+                    DirSize::Directory(size) => format_size_with_units(*size, use_binary_units),
                     DirSize::NotDirectory => String::new(),
                     DirSize::Error(err) => err.clone(),
                 };
@@ -672,7 +673,7 @@ impl Item {
             } else {
                 details = details.push(widget::text::body(fl!(
                     "item-size",
-                    size = format_size(metadata.len())
+                    size = format_size_with_units(metadata.len(), use_binary_units)
                 )));
             }
 
@@ -842,7 +843,12 @@ impl Item {
         column.into()
     }
 
-    pub fn replace_view(&self, heading: String, military_time: bool) -> Element<'_, Message> {
+    pub fn replace_view(
+        &self,
+        heading: String,
+        military_time: bool,
+        use_binary_units: bool,
+    ) -> Element<'_, Message> {
         let cosmic_theme::Spacing { space_xxxs, .. } = theme::spacing();
 
         let mut row = widget::row::with_capacity(2).spacing(space_xxxs);
@@ -863,9 +869,9 @@ impl Item {
                     column = column.push(widget::text::body(format!("Items: {children}")));
                 }
             } else {
-                column = column.push(widget::text::body(format!(
-                    "Size: {}",
-                    format_size(metadata.len())
+                column = column.push(widget::text::body(fl!(
+                    "item-size",
+                    size = format_size_with_units(metadata.len(), use_binary_units)
                 )));
             }
             if let Ok(time) = metadata.modified() {
